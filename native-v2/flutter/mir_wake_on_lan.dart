@@ -199,7 +199,7 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
     }
     setState(() { _busy = true; _error = null; });
     try {
-      final knownPeers = bind.mainGetLanPeers();
+      final knownPeers = await bind.mainGetLanPeers();
       if (!MiRWakeLanDiscovery.hasLanAddress(knownPeers, id)) {
         if (!mounted) return;
         setState(() => _error =
