@@ -129,6 +129,9 @@ class MiRWakeSavedDevices {
   }
 }
 
+// El usuario solo introduce el ID. La MAC se resuelve en los equipos que
+// el motor ya descubrió en la LAN; nunca se pide como requisito visible.
+// IMPORTANTE: un ID de Internet no da acceso directo a la LAN de una PC dormida.
 class MiRWakeDialog extends StatefulWidget {
   const MiRWakeDialog({super.key, required this.initialId});
   final String initialId;
@@ -139,7 +142,6 @@ class MiRWakeDialog extends StatefulWidget {
 
 class _MiRWakeDialogState extends State<MiRWakeDialog> {
   late final TextEditingController _id;
-  final _mac = TextEditingController();
   bool _busy = false;
   String? _error;
 
@@ -147,74 +149,77 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
   void initState() {
     super.initState();
     _id = TextEditingController(text: widget.initialId.trim());
-    if (_id.text.isNotEmpty) _loadSavedMac();
   }
 
   @override
   void dispose() {
     _id.dispose();
-    _mac.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSavedMac() async {
-    final requested = _id.text.trim();
-    if (requested.isEmpty) return;
+  // El motor RustDesk devuelve una colección JSON de pares descubiertos.
+  // Verificar MAC conocida ANTES de llamar mainWol: esa función es void
+  // y, si el ID falta, no informa error al usuario.
+  static bool hasLanAddress(String raw, String id) {
     try {
-      final saved = await MiRWakeSavedDevices.lookup(requested);
-      if (mounted && _id.text.trim() == requested && saved != null) {
-        _mac.text = saved;
+      final decoded = jsonDecode(raw);
+      dynamic peers = decoded;
+      if (decoded is Map) peers = decoded['peers'] ?? decoded['Peers'];
+      if (peers is! List) return false;
+      for (final entry in peers) {
+        if (entry is! Map || entry['id']?.toString() != id) continue;
+        final macs = entry['ip_mac'] ?? entry['ipMac'];
+        if (macs is! Map) return false;
+        for (final mac in macs.values) {
+          if (mac is String) {
+            try {
+              MiRMagicPacket.normalizeMac(mac);
+              return true;
+            } on FormatException {
+              // MAC ausente o inválida; continuar con otras interfaces.
+            }
+          }
+        }
       }
-    } catch (error) {
-      if (mounted) setState(() => _error = 'No se pudo leer la agenda WoL.');
+    } catch (_) {
+      return false;
     }
+    return false;
   }
 
-  Future<void> _wakeMac() async {
+  Future<void> _wakeById() async {
     final id = _id.text.trim();
     if (id.isEmpty) {
-      setState(() => _error = 'Ingresá el ID del equipo que querés despertar.');
+      setState(() => _error = 'Ingresá el ID de MiR del equipo.');
       return;
     }
-    setState(() { _error = null; _busy = true; });
+    setState(() { _busy = true; _error = null; });
     try {
-      final mac = MiRMagicPacket.normalizeMac(_mac.text);
-      await MiRMagicPacket.sendLocalBroadcast(mac);
-      // La falta de permisos para guardar no debe negar un paquete ya enviado.
-      try {
-        await MiRWakeSavedDevices.remember(id, mac);
-      } catch (_) {
-        // La señal ya salió. La MAC deberá ingresarse nuevamente si no se guardó.
-      }
-      if (mounted) {
-        Navigator.of(context).pop(MiRWakeResult(id, viaMac: true));
-      }
-    } on FormatException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } on SocketException catch (_) {
-      if (mounted) {
+      final knownPeers = bind.mainGetLanPeers();
+      if (!hasLanAddress(knownPeers, id)) {
+        if (!mounted) return;
         setState(() => _error =
-            'No se pudo enviar la señal por la red local. Revisá Wi-Fi/Ethernet y firewall.');
+          'MiR todavía no conoce la configuración de red de este equipo. '
+          'Con ambos equipos encendidos y en la misma red, conectalos al menos '
+          'una vez y permití el descubrimiento local. Después podrás '
+          'despertarlo usando solamente su ID.');
+        return;
+      }
+      // El FFI usa el ID y la MAC almacenada internamente en LanPeers.
+      // No requiere que el usuario introduzca ni gestione la MAC.
+      bind.mainWol(id: id);
+      if (mounted) {
+        Navigator.of(context).pop(MiRWakeResult(id, viaMac: false));
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'No se pudo enviar la señal de activación.');
+        setState(() => _error =
+          'No fue posible enviar la señal. Verificá que la PC esté '
+          'en la misma red local y volvé a intentarlo.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  void _wakeDiscoveredLanId() {
-    final id = _id.text.trim();
-    if (id.isEmpty) {
-      setState(() => _error = 'Ingresá el ID descubierto en la red local.');
-      return;
-    }
-    // Función real RustDesk: busca la MAC en LanPeers. Si el ID no se descubrió
-    // previamente, el motor no tiene MAC y no puede enviar el paquete.
-    bind.mainWol(id: id);
-    Navigator.of(context).pop(MiRWakeResult(id, viaMac: false));
   }
 
   @override
@@ -226,65 +231,34 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
         Flexible(child: Text('Despertar equipo')),
       ]),
       content: SizedBox(
-        width: 430,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Wake-on-LAN funciona dentro de la misma red local. '
-                'El equipo de destino debe admitir y tener activada esta función.',
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Ingresá el ID de MiR del equipo que querés despertar. '
+                'MiR utilizará sus datos de red guardados automáticamente.'),
+            const SizedBox(height: 15),
+            TextField(
+              controller: _id,
+              enabled: !_busy,
+              decoration: const InputDecoration(
+                labelText: 'ID del equipo en MiR',
+                hintText: 'ID del equipo remoto',
               ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _id,
-                enabled: !_busy,
-                decoration: const InputDecoration(
-                  labelText: 'ID del equipo en MIR',
-                  hintText: 'ID remoto',
-                ),
-                onSubmitted: (_) => _loadSavedMac(),
-              ),
+              onSubmitted: (_) => _wakeById(),
+            ),
+            const SizedBox(height: 12),
+            const Text('Disponible para equipos conocidos en la misma red local. '
+                'Para despertar desde otra red hace falta un puente autorizado '
+                'o una VPN compatible con Wake-on-LAN.',
+                style: TextStyle(fontSize: 12)),
+            if (_error != null) ...[
               const SizedBox(height: 12),
-              TextField(
-                controller: _mac,
-                enabled: !_busy,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: 'Dirección MAC de Ethernet',
-                  hintText: '00:11:22:33:44:55',
-                  helperText: 'Se guarda localmente para próximos despertares.',
-                  suffixIcon: IconButton(
-                    tooltip: 'Cargar MAC guardada para este ID',
-                    icon: const Icon(Icons.history_rounded),
-                    onPressed: _busy ? null : _loadSavedMac,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'No se puede despertar por Internet usando solamente el ID. '
-                'Para otra red se necesita una VPN o un dispositivo puente '
-                'encendido allí.',
-                style: TextStyle(fontSize: 12),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!, style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
-                )),
-              ],
-              const SizedBox(height: 14),
-              TextButton.icon(
-                onPressed: _busy ? null : _wakeDiscoveredLanId,
-                icon: const Icon(Icons.lan_outlined, size: 18),
-                label: const Text('Probar por ID descubierto en LAN'),
-              ),
+              Text(_error!, style: TextStyle(
+                color: Theme.of(context).colorScheme.error, fontSize: 12)),
             ],
-          ),
+          ],
         ),
       ),
       actions: [
@@ -293,14 +267,12 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton.icon(
-          onPressed: _busy ? null : _wakeMac,
+          onPressed: _busy ? null : _wakeById,
           icon: _busy
-              ? const SizedBox(
-                  width: 16, height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const SizedBox(width: 16, height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.power_settings_new_rounded, size: 18),
-          label: const Text('Enviar señal WoL'),
+          label: const Text('Despertar'),
         ),
       ],
     );
