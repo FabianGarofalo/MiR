@@ -132,31 +132,7 @@ class MiRWakeSavedDevices {
 // El usuario solo introduce el ID. La MAC se resuelve en los equipos que
 // el motor ya descubrió en la LAN; nunca se pide como requisito visible.
 // IMPORTANTE: un ID de Internet no da acceso directo a la LAN de una PC dormida.
-class MiRWakeDialog extends StatefulWidget {
-  const MiRWakeDialog({super.key, required this.initialId});
-  final String initialId;
-
-  @override
-  State<MiRWakeDialog> createState() => _MiRWakeDialogState();
-}
-
-class _MiRWakeDialogState extends State<MiRWakeDialog> {
-  late final TextEditingController _id;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _id = TextEditingController(text: widget.initialId.trim());
-  }
-
-  @override
-  void dispose() {
-    _id.dispose();
-    super.dispose();
-  }
-
+class MiRWakeLanDiscovery {
   // El motor RustDesk devuelve una colección JSON de pares descubiertos.
   // Verificar MAC conocida ANTES de llamar mainWol: esa función es void
   // y, si el ID falta, no informa error al usuario.
@@ -187,6 +163,34 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
     return false;
   }
 
+}
+
+class MiRWakeDialog extends StatefulWidget {
+  const MiRWakeDialog({super.key, required this.initialId});
+  final String initialId;
+
+  @override
+  State<MiRWakeDialog> createState() => _MiRWakeDialogState();
+}
+
+class _MiRWakeDialogState extends State<MiRWakeDialog> {
+  late final TextEditingController _id;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _id = TextEditingController(text: widget.initialId.trim());
+  }
+
+  @override
+  void dispose() {
+    _id.dispose();
+    super.dispose();
+  }
+
+
   Future<void> _wakeById() async {
     final id = _id.text.trim();
     if (id.isEmpty) {
@@ -196,7 +200,7 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
     setState(() { _busy = true; _error = null; });
     try {
       final knownPeers = bind.mainGetLanPeers();
-      if (!hasLanAddress(knownPeers, id)) {
+      if (!MiRWakeLanDiscovery.hasLanAddress(knownPeers, id)) {
         if (!mounted) return;
         setState(() => _error =
           'MiR todavía no conoce la configuración de red de este equipo. '
