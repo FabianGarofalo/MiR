@@ -132,37 +132,34 @@ class MiRWakeSavedDevices {
 // El usuario solo introduce el ID. La MAC se resuelve en los equipos que
 // el motor ya descubrió en la LAN; nunca se pide como requisito visible.
 // IMPORTANTE: un ID de Internet no da acceso directo a la LAN de una PC dormida.
+// El motor devuelve id/hostname/username/platform de LanPeers, NO la MAC.
+// Nunca exponer ni exigir un dato que esta API no entrega.
+// El motor resuelve la MAC internamente al invocar mainWol(id).
 class MiRWakeLanDiscovery {
-  // El motor RustDesk devuelve una colección JSON de pares descubiertos.
-  // Verificar MAC conocida ANTES de llamar mainWol: esa función es void
-  // y, si el ID falta, no informa error al usuario.
-  static bool hasLanAddress(String raw, String id) {
+  static bool hasKnownId(String raw, String id) {
     try {
       final decoded = jsonDecode(raw);
       dynamic peers = decoded;
       if (decoded is Map) peers = decoded['peers'] ?? decoded['Peers'];
       if (peers is! List) return false;
-      for (final entry in peers) {
-        if (entry is! Map || entry['id']?.toString() != id) continue;
-        final macs = entry['ip_mac'] ?? entry['ipMac'];
-        if (macs is! Map) return false;
-        for (final mac in macs.values) {
-          if (mac is String) {
-            try {
-              MiRMagicPacket.normalizeMac(mac);
-              return true;
-            } on FormatException {
-              // MAC ausente o inválida; continuar con otras interfaces.
-            }
-          }
-        }
-      }
+      return peers.any((entry) =>
+          entry is Map && entry['id']?.toString() == id);
     } catch (_) {
       return false;
     }
-    return false;
   }
 
+  static int countKnown(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      dynamic peers = decoded;
+      if (decoded is Map) peers = decoded['peers'] ?? decoded['Peers'];
+      if (peers is! List) return 0;
+      return peers.where((entry) => entry is Map && entry['id'] is String).length;
+    } catch (_) {
+      return 0;
+    }
+  }
 }
 
 class MiRWakeDialog extends StatefulWidget {
@@ -177,6 +174,7 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
   late final TextEditingController _id;
   bool _busy = false;
   String? _error;
+  int? _knownCount;
 
   @override
   void initState() {
@@ -191,6 +189,41 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
   }
 
 
+  Future<String> _scanLan() async {
+    // Escaneo explícito con el FFI de RustDesk, no lectura de caché.
+    await bind.mainDiscover();
+    String peers = '[]';
+    for (var attempt = 0; attempt < 8; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      peers = await bind.mainGetLanPeers();
+      if (MiRWakeLanDiscovery.hasKnownId(peers, _id.text.trim())) break;
+    }
+    return peers;
+  }
+
+  Future<void> _discover() async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final peers = await _scanLan();
+      if (!mounted) return;
+      setState(() {
+        _knownCount = MiRWakeLanDiscovery.countKnown(peers);
+        if (_knownCount == 0) {
+          _error = 'No se detectaron equipos. En la computadora de destino, '
+              'revisá en Seguridad que no esté activada la opción '
+              '«Denegar descubrimiento LAN». Ambas deben estar en la '
+              'misma red y permitir el tráfico local.';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error =
+          'No fue posible buscar equipos en esta red.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _wakeById() async {
     final id = _id.text.trim();
     if (id.isEmpty) {
@@ -199,19 +232,19 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
     }
     setState(() { _busy = true; _error = null; });
     try {
-      final knownPeers = await bind.mainGetLanPeers();
-      if (!MiRWakeLanDiscovery.hasLanAddress(knownPeers, id)) {
+      final knownPeers = await _scanLan();
+      if (!MiRWakeLanDiscovery.hasKnownId(knownPeers, id)) {
         if (!mounted) return;
         setState(() => _error =
-          'MiR todavía no conoce la configuración de red de este equipo. '
-          'Con ambos equipos encendidos y en la misma red, conectalos al menos '
-          'una vez y permití el descubrimiento local. Después podrás '
-          'despertarlo usando solamente su ID.');
+          'MiR no encontró ese ID entre los equipos descubiertos en LAN. '
+          'Mientras el destino esté encendido, comprobá que no tenga '
+          'activada la opción «Denegar descubrimiento LAN» en Seguridad. '
+          'La conexión remota por ID no realiza por sí sola este registro.');
         return;
       }
       // El FFI usa el ID y la MAC almacenada internamente en LanPeers.
       // No requiere que el usuario introduzca ni gestione la MAC.
-      bind.mainWol(id: id);
+      await bind.mainWol(id: id);
       if (mounted) {
         Navigator.of(context).pop(MiRWakeResult(id, viaMac: false));
       }
@@ -252,6 +285,17 @@ class _MiRWakeDialogState extends State<MiRWakeDialog> {
               ),
               onSubmitted: (_) => _wakeById(),
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _discover,
+              icon: const Icon(Icons.radar_rounded, size: 18),
+              label: const Text('Buscar equipos en esta red'),
+            ),
+            if (_knownCount != null) ...[
+              const SizedBox(height: 7),
+              Text('Equipos conocidos en esta red: $_knownCount',
+                  style: const TextStyle(fontSize: 12)),
+            ],
             const SizedBox(height: 12),
             const Text('Disponible para equipos conocidos en la misma red local. '
                 'Para despertar desde otra red hace falta un puente autorizado '
