@@ -1,0 +1,104 @@
+name: MiR | Firma digital oficial (certificado en HSM)
+# SOLO manual. El certificado y clave quedan exclusivamente en el Windows
+# self-hosted de publicación, nunca dentro de GitHub ni en hosted runners.
+on:
+  workflow_dispatch:
+    inputs:
+      certificate_thumbprint:
+        description: Huella SHA1 del certificado OV de EcoEtika en token/HSM
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sign:
+    name: Publicar instalador y portable autenticados
+    runs-on: [self-hosted, windows, x64, mir-signing]
+    timeout-minutes: 45
+    environment: mir-code-signing
+    steps:
+      - name: Recuperar código auditado de MiR
+        uses: actions/checkout@v4
+        with:
+          path: mir
+
+      - name: Descargar binarios nativos verificados y sin firma
+        uses: actions/download-artifact@v4
+        with:
+          name: MiR-V2-Windows-Portable-e-Instalador-PREVIEW-SIN-FIRMA
+          run-id: 46209409568
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: verified
+
+      - name: Extraer release comprobada
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'verified/dist/MiR_V2_Portable_PREVIEW_SIN_FIRMA.zip'
+          if (!(Test-Path $zip)) { throw 'No se descargó el portable verificado' }
+          New-Item 'signed/portable' -ItemType Directory -Force | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath 'signed/portable' -Force
+          foreach ($file in @('MiR.exe','MiR.ico','LICENCE','librustdesk.dll','data/app.so')) {
+            if (!(Test-Path "signed/portable/$file")) { throw "Falta componente: $file" }
+          }
+
+      - name: Firmar MiR.exe con certificado protegido
+        shell: pwsh
+        env:
+          MIR_CERT_THUMBPRINT: ${{ inputs.certificate_thumbprint }}
+        run: |
+          & './mir/native-v2/signing/Sign-MiR-Windows.ps1' `
+            -PortableDirectory './signed/portable' `
+            -CertificateThumbprint $env:MIR_CERT_THUMBPRINT `
+            -Stage Portable
+          if ($LASTEXITCODE -ne 0) { throw 'Falló firma del portable' }
+
+      - name: Construir instalador con ejecutable ya firmado
+        shell: pwsh
+        run: |
+          $iscc = 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) { throw 'Inno Setup 6 no está instalado en la estación de firma' }
+          $source = (Resolve-Path './signed/portable').Path
+          & $iscc "/DSourceDir=$source" './mir/native-v2/packaging/MiR-preview.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Error al empaquetar' }
+          if (!(Test-Path './signed/MiR_V2_Instalador_PREVIEW_SIN_FIRMA.exe')) {
+            throw 'No se creó el instalador'
+          }
+
+      - name: Firmar y comprobar instalador
+        shell: pwsh
+        env:
+          MIR_CERT_THUMBPRINT: ${{ inputs.certificate_thumbprint }}
+        run: |
+          & './mir/native-v2/signing/Sign-MiR-Windows.ps1' `
+            -PortableDirectory './signed/portable' `
+            -InstallerPath './signed/MiR_V2_Instalador_PREVIEW_SIN_FIRMA.exe' `
+            -CertificateThumbprint $env:MIR_CERT_THUMBPRINT `
+            -Stage Installer
+          if ($LASTEXITCODE -ne 0) { throw 'Falló firma del instalador' }
+          Rename-Item './signed/MiR_V2_Instalador_PREVIEW_SIN_FIRMA.exe' 'MiR_Instalador_EcoEtika_FIRMADO.exe'
+
+      - name: Paquete portable y manifiesto SHA256
+        shell: pwsh
+        run: |
+          Compress-Archive -Path './signed/portable/*' -DestinationPath './signed/MiR_Portable_EcoEtika_FIRMADO.zip' -Force
+          $output = @(
+            Get-Item './signed/MiR_Instalador_EcoEtika_FIRMADO.exe'
+            Get-Item './signed/MiR_Portable_EcoEtika_FIRMADO.zip'
+          )
+          $output | Get-FileHash -Algorithm SHA256 | Select-Object Path,Hash |
+            ConvertTo-Json | Set-Content './signed/MiR_Firmados_SHA256.json'
+
+      - name: Publicar archivos Windows firmados
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiR-Windows-FIRMADO-EcoEtika
+          path: |
+            signed/MiR_Instalador_EcoEtika_FIRMADO.exe
+            signed/MiR_Portable_EcoEtika_FIRMADO.zip
+            signed/MiR_Firmados_SHA256.json
+            signed/MiR_Signed_SHA256.json
+          if-no-files-found: error
