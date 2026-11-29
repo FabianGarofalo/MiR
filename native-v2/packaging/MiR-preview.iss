@@ -5,7 +5,7 @@
 #endif
 
 #define MyAppName "MiR"
-#define MyVersion "2.7.0-preview"
+#define MyVersion "2.7.1-preview"
 #define MyPublisher "EcoEtika S.A.S."
 #define AppExecutable "MiR.exe"
 
@@ -32,12 +32,16 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 LicenseFile={#SourceDir}\LICENCE
 ChangesAssociations=no
+; Un servicio MiR puede mantener DLLs cargadas durante la actualización.
+; No interrumpir conexiones remotas: reemplazar los archivos bloqueados al reiniciar.
+CloseApplications=no
+RestartApplications=no
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 
 [Icons]
 Name: "{autoprograms}\MiR"; Filename: "{app}\{#AppExecutable}"; IconFilename: "{app}\MiR.ico"
@@ -54,6 +58,9 @@ Filename: "{app}\MiR_Activar_Receptor.cmd"; Description: "Configurar receptor Mi
 Filename: "{app}\{#AppExecutable}"; Description: "Iniciar MiR"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Instalación y actualización: si una DLL está bloqueada por el servicio,
+// Inno Setup registra su sustitución para el siguiente reinicio, sin
+// detener el receptor ni forzar la desconexión durante la instalación.
 // El instalador entrega el cliente y un activador opt-in del motor nativo.
 // No registra servicios automaticamente. Requiere privilegios, consentimiento
 // y pruebas reales antes de declarar acceso desatendido previo al PIN.
