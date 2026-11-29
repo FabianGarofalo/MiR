@@ -5,7 +5,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$PortableDirectory,
-  [Parameter(Mandatory=$true)][string]$InstallerPath,
+  [ValidateSet('Portable','Installer')][string]$Stage='Portable',
+  [string]$InstallerPath,
   [Parameter(Mandatory=$true)][string]$CertificateThumbprint,
   [string]$TimestampUrl='http://timestamp.digicert.com',
   [string]$SignToolPath='signtool.exe'
@@ -21,10 +22,10 @@ function Invoke-SignTool {
 $thumbprint = ($CertificateThumbprint -replace '[^a-fA-F0-9]','').ToUpperInvariant()
 if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw 'La huella del certificado debe tener 40 caracteres hexadecimales (SHA-1).' }
 if (-not (Test-Path -LiteralPath $PortableDirectory -PathType Container)) { throw 'No existe la carpeta portable.' }
-if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { throw 'No existe el instalador.' }
+if ($Stage -eq 'Installer' -and (-not $InstallerPath -or -not (Test-Path -LiteralPath $InstallerPath -PathType Leaf))) { throw 'No existe el instalador.' }
 if ($TimestampUrl -notmatch '^https?://') { throw 'Servidor de sellado de tiempo no válido.' }
 $portable = (Resolve-Path -LiteralPath $PortableDirectory).Path
-$installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+$installer = if ($InstallerPath) { (Resolve-Path -LiteralPath $InstallerPath).Path } else { $null }
 $primary = Join-Path $portable 'MiR.exe'
 if (-not (Test-Path -LiteralPath $primary -PathType Leaf)) { throw 'Falta MiR.exe.' }
 if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENCE') -PathType Leaf)) { throw 'Falta licencia del motor.' }
@@ -43,17 +44,19 @@ if ($cert.Subject -notmatch '(?i)EcoEtika') {
 $signTool = Get-Command $SignToolPath -ErrorAction SilentlyContinue
 if ($null -eq $signTool) { throw 'No se encontró SignTool del Windows SDK.' }
 
-# Firma del ejecutable MiR (no firmar DLL ajenas como si fueran propias).
-Write-Host 'Firmando MiR.exe con SHA-256 y sellado de tiempo RFC3161...'
-Invoke-SignTool @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$primary)
+if ($Stage -eq 'Portable') {
+  Write-Host 'Firmando MiR.exe con SHA-256 y sellado de tiempo RFC3161...'
+  Invoke-SignTool @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$primary)
+  Invoke-SignTool @('verify','/pa','/v',$primary)
+  Write-Host 'Portable firmado; empaquetar con Inno Setup ANTES de firmar el instalador.'
+  exit 0
+}
+# Installer stage: el EXE integrado debe estar firmado, de lo contrario
+# el instalador podría contener código no firmado aunque el paquete sí lo esté.
 Invoke-SignTool @('verify','/pa','/v',$primary)
-
-# Al invocar este script, el instalador ya debe haberse empaquetado con MiR.exe firmado.
-# El instalador se firma por separado como última operación.
-Write-Host 'Firmando instalador Windows...'
+Write-Host 'Firmando instalador Windows con binario MiR ya firmado...'
 Invoke-SignTool @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$installer)
 Invoke-SignTool @('verify','/pa','/v',$installer)
-
 $metadata = [ordered]@{
   product='MiR'
   publisher=$cert.Subject
