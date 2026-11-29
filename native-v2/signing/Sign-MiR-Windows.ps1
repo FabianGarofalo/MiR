@@ -46,17 +46,17 @@ if ($null -eq $signTool) { throw 'No se encontró SignTool del Windows SDK.' }
 
 if ($Stage -eq 'Portable') {
   Write-Host 'Firmando MiR.exe con SHA-256 y sellado de tiempo RFC3161...'
-  Invoke-SignTool @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$primary)
-  Invoke-SignTool @('verify','/pa','/v',$primary)
+  Invoke-SignTool -Arguments @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$primary)
+  Invoke-SignTool -Arguments @('verify','/pa','/v',$primary)
   Write-Host 'Portable firmado; empaquetar con Inno Setup ANTES de firmar el instalador.'
   exit 0
 }
 # Installer stage: el EXE integrado debe estar firmado, de lo contrario
 # el instalador podría contener código no firmado aunque el paquete sí lo esté.
-Invoke-SignTool @('verify','/pa','/v',$primary)
+Invoke-SignTool -Arguments @('verify','/pa','/v',$primary)
 Write-Host 'Firmando instalador Windows con binario MiR ya firmado...'
-Invoke-SignTool @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$installer)
-Invoke-SignTool @('verify','/pa','/v',$installer)
+Invoke-SignTool -Arguments @('sign','/sha1',$thumbprint,'/fd','SHA256','/tr',$TimestampUrl,'/td','SHA256','/v',$installer)
+Invoke-SignTool -Arguments @('verify','/pa','/v',$installer)
 $metadata = [ordered]@{
   product='MiR'
   publisher=$cert.Subject
