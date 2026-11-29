@@ -1,0 +1,75 @@
+name: MiR | Actualizar instalador sin cortar servicio activo
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/reempaquetar-instalador-mir-windows.yml'
+      - 'native-v2/packaging/MiR-preview.iss'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  instalador:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Código MiR
+        uses: actions/checkout@v4
+        with:
+          path: mir
+
+      - name: Descargar build Windows ya aprobado con WoL por ID
+        uses: actions/download-artifact@v4
+        with:
+          name: MiR-V2-Interfaz-Propia-Windows-PREVIEW-SIN-FIRMA
+          run-id: 46201185139
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: built
+
+      - name: Extraer binarios y comprobar fuente
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='built/dist/MiR_V2_Portable_PREVIEW_SIN_FIRMA.zip'
+          if (!(Test-Path $zip)) { throw 'Falta portable Windows de WoL por ID' }
+          New-Item -ItemType Directory 'package/portable' -Force | Out-Null
+          Expand-Archive $zip 'package/portable' -Force
+          foreach($file in @('MiR.exe','librustdesk.dll','flutter_windows.dll','MiR.ico','LICENCE','MiR_Activar_Receptor.ps1')) {
+            if (!(Test-Path "package/portable/$file")) { throw "Falta archivo esperado: $file" }
+          }
+          if (Test-Path 'package/portable/rustdesk.exe') { throw 'No se acepta ejecutable externo RustDesk' }
+          $iss=Get-Content 'mir/native-v2/packaging/MiR-preview.iss' -Raw
+          foreach($check in @('restartreplace','CloseApplications=no','RestartApplications=no','2.7.1-preview')) {
+            if (!$iss.Contains($check)) { throw "Falta proteccion de actualizacion: $check" }
+          }
+          Write-Host "Binarios WoL por ID verificados"
+
+      - name: Generar EXE de actualización segura
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $iscc='C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (!(Test-Path $iscc)) { throw 'No se encontro Inno Setup 6' }
+          $source=(Resolve-Path 'package/portable').Path
+          & $iscc "/DSourceDir=$source" 'mir/native-v2/packaging/MiR-preview.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Error de compilacion de instalador' }
+          $file='package/MiR_V2_Instalador_PREVIEW_SIN_FIRMA.exe'
+          if (!(Test-Path $file)) { throw 'No se creo instalador' }
+          $size=(Get-Item $file).Length
+          if ($size -lt 10000000) { throw 'Instalador anormalmente pequeño' }
+          Get-FileHash $file -Algorithm SHA256 | Select-Object Path,Hash |
+            ConvertTo-Json | Set-Content 'package/Installer_SHA256.json'
+          Write-Host "Instalador protegido contra DLL en uso: $size bytes"
+
+      - name: Publicar EXE y SHA256
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiR-2.7.1-Instalador-Actualizacion-Segura-SIN-FIRMA
+          path: |
+            package/MiR_V2_Instalador_PREVIEW_SIN_FIRMA.exe
+            package/Installer_SHA256.json
+          if-no-files-found: error
