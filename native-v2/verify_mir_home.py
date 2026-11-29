@@ -43,8 +43,9 @@ def main() -> None:
         assert check in receiver, check
     # WoL público = ID únicamente. La MAC queda dentro del motor nativo.
     wol = (root / "flutter/lib/mir/mir_wake_on_lan.dart").read_text(encoding="utf-8")
-    for token in ("MiRWakeLanDiscovery.hasLanAddress", "bind.mainGetLanPeers()",
-                  "bind.mainWol(id: id)", "ID del equipo en MiR"):
+    for token in ("MiRWakeLanDiscovery.hasKnownId", "bind.mainGetLanPeers()",
+                  "bind.mainDiscover()", "MiRWakeLanDiscovery.hasKnownId",
+                  "Buscar equipos en esta red", "ID del equipo en MiR"):
         assert token in wol, "Wake-on-LAN por ID incompleto: " + token
     for forbidden in ("labelText: 'Dirección MAC", "TextEditingController _mac",
                       "Enviar señal WoL", "Probar por ID descubierto en LAN"):
