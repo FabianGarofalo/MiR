@@ -1,0 +1,45 @@
+name: MiR | Verificar scripts de firma sin certificado
+
+on:
+  push:
+    paths:
+      - '.github/workflows/firmar-mir-windows.yml'
+      - '.github/workflows/validar-firma-mir.yml'
+      - 'native-v2/signing/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar sintaxis PowerShell y condiciones de seguridad
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $script = 'native-v2/signing/Sign-MiR-Windows.ps1'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          $text=Get-Content $script -Raw
+          foreach ($required in @(
+            "ValidateSet('Portable','Installer')",
+            "signtool.exe",
+            "SHA256",
+            "Invoke-SignTool -Arguments",
+            "Get-ChildItem Cert:",
+            "1.3.6.1.5.5.7.3.3",
+            "EcoEtika",
+            "'/pa'"
+          )) {
+            if (!$text.Contains($required)) { throw "No se encontro proteccion: $required" }
+          }
+          if ($text -match '(?i)Export-PfxCertificate|PFX_PASSWORD|self.?signed') {
+            throw 'Revisar manejo de claves y certificados en el script de firma'
+          }
+          Write-Host 'PRECHECK OK (no se utilizo un certificado real ni se firmo un archivo)'
