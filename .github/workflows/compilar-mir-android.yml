@@ -123,15 +123,13 @@ jobs:
           workspaces: upstream
           prefix-key: mir-android-arm64-153
 
-      - name: Generar puente Flutter/Rust desde motor fijado
-        working-directory: upstream
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo install flutter_rust_bridge_codegen --version 1.80.1 --locked
-          flutter_rust_bridge_codegen --version
-          # El generador upstream se ejecuta según su configuración de puente.
-          test -f flutter/lib/bridge_generated.dart || echo "El puente se genera en el paso de compilación."
+      - name: Recuperar puente FFI para el mismo motor fijado
+        uses: actions/download-artifact@v4
+        with:
+          name: mir-v2-bridge-generado
+          run-id: 45073323311
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: upstream
 
       - name: Integrar identidad MiR y crear iconos Android
         shell: bash
