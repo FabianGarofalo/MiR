@@ -4,10 +4,11 @@ import 'package:flutter_hbb/mir/mir_wake_on_lan.dart';
 void main() {
   group('MiR Wake-on-LAN', () {
     test('ID de MiR resuelve dispositivo LAN sin pedir MAC', () {
-      const known = '[{"id":"123456789","ip_mac":{"192.168.1.20":"00:11:22:33:44:55"}}]';
-      expect(MiRWakeLanDiscovery.hasLanAddress(known, '123456789'), isTrue);
-      expect(MiRWakeLanDiscovery.hasLanAddress(known, '999999999'), isFalse);
-      expect(MiRWakeLanDiscovery.hasLanAddress('[]', '123456789'), isFalse);
+      const known = '[{"id":"123456789","hostname":"OMEN","platform":"Windows"}]';
+      expect(MiRWakeLanDiscovery.hasKnownId(known, '123456789'), isTrue);
+      expect(MiRWakeLanDiscovery.hasKnownId(known, '999999999'), isFalse);
+      expect(MiRWakeLanDiscovery.hasKnownId('[]', '123456789'), isFalse);
+      expect(MiRWakeLanDiscovery.countKnown(known), 1);
     });
 
     test('normaliza MAC con separadores habituales', () {
