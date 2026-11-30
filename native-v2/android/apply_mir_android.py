@@ -111,6 +111,17 @@ def main():
     ):
         patch_one(common, old, new)
 
+    # Traducir siempre los nombres visibles del producto, incluidos los
+    # mensajes de sesión aportados por widgets compartidos. La atribución
+    # del motor continúa visible en Acerca de (texto explícito sin translate).
+    patch_one(common,
+              "  return platformFFI.translate(name, localeName);",
+              """  final translated = platformFFI.translate(name, localeName);
+  if (isAndroid) {
+    return translated.replaceAll('RustDesk', 'MiR').replaceAll('rustdesk', 'MiR');
+  }
+  return translated;""")
+
     remote = flutter / "lib/mobile/pages/remote_page.dart"
     patch_one(remote,
               "      color: MyTheme.accent,\n      child: Row(",
@@ -135,6 +146,9 @@ def main():
     patch_one(settings,
               "launchUrlString('https://rustdesk.com/privacy.html')",
               "launchUrlString('https://www.ecoetika.com/')")
+    patch_one(settings,
+              'title: Text(translate("Privacy Statement")),',
+              "title: const Text('Sitio de EcoEtika'),")
     patch_one(settings,
               "title: Text(translate('About RustDesk')),",
               "title: const Text('Acerca de MiR'),")
