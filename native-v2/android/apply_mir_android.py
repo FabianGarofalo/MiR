@@ -17,6 +17,14 @@ def patch_one(path: Path, before: str, after: str) -> None:
     path.write_text(source.replace(before, after, 1), encoding="utf-8")
 
 
+def patch_exact(path: Path, before: str, after: str, expected: int) -> None:
+    source = path.read_text(encoding="utf-8")
+    found = source.count(before)
+    if found != expected:
+        raise RuntimeError(f"Plantilla Android no coincide en {path}: {found}, esperado {expected}")
+    path.write_text(source.replace(before, after), encoding="utf-8")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--upstream", required=True, type=Path)
@@ -119,11 +127,11 @@ def main():
               "Text(translate('Keep RustDesk background service'))",
               "const Text('Mantener MiR activo en segundo plano')")
     patch_one(settings,
-              "const url = 'https://rustdesk.com/';",
-              "const url = 'https://www.ecoetika.com/';")
-    patch_one(settings,
-              "child: Text('rustdesk.com',",
-              "child: Text('ecoetika.com',")
+              "\\nconst url = 'https://rustdesk.com/';",
+              "\\nconst url = 'https://www.ecoetika.com/';")
+    patch_exact(settings,
+                "child: Text('rustdesk.com',",
+                "child: Text('ecoetika.com',", 2)
     patch_one(settings,
               "launchUrlString('https://rustdesk.com/privacy.html')",
               "launchUrlString('https://www.ecoetika.com/')")
@@ -133,9 +141,7 @@ def main():
     patch_one(settings,
               "              const url = 'https://rustdesk.com/';",
               "              const url = 'https://www.ecoetika.com/';")
-    patch_one(settings,
-              "child: Text('rustdesk.com',",
-              "child: Text('ecoetika.com',")
+
     patch_one(settings,
               "        Text('Version: $version'),",
               """        Text('MiR para Android · Versión: $version'),
