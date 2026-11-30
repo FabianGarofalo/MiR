@@ -1,0 +1,182 @@
+name: MiR Android | APK ARM64 de prueba
+
+on:
+  push:
+    paths:
+      - '.github/workflows/compilar-mir-android.yml'
+      - 'native-v2/android/**'
+      - 'legacy-v1.5/payload/assets/MiR_icono.png'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    name: Validar cliente Android MiR
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mir
+      - uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: 95cca3f661f635b3cc85c04935fe8d96d8f432ef
+          path: upstream
+          submodules: false
+      - name: Integrar MiR Android
+        run: python3 mir/native-v2/android/apply_mir_android.py --upstream upstream
+      - name: Comprobar identidad y no alterar motor de control
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q 'applicationId "com.ecoetika.mir"' upstream/flutter/android/app/build.gradle
+          grep -q 'android:label="MiR"' upstream/flutter/android/app/src/main/AndroidManifest.xml
+          grep -q 'Conectá con tu computadora' upstream/flutter/lib/mobile/pages/connection_page.dart
+          grep -q 'connect(context, id)' upstream/flutter/lib/mobile/pages/connection_page.dart
+          grep -q 'gFFI.start(' upstream/flutter/lib/mobile/pages/remote_page.dart
+          echo "La interfaz MiR Android conserva conexión remota real por FFI."
+
+  build-apk:
+    needs: prepare
+    name: Compilar APK Android ARM64 (candidato)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUST_VERSION: '1.75'
+      NDK_VERSION: 'r28c'
+      VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+      CARGO_NDK_VERSION: '3.1.2'
+      VCPKG_BINARY_SOURCES: clear;x-gha,readwrite
+    steps:
+      - uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Entorno de caché
+        uses: actions/github-script@v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Dependencias del motor nativo
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc-multilib git g++ g++-multilib \
+            libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev \
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            llvm-dev nasm ninja-build openjdk-17-jdk-headless pkg-config wget
+          python3 -m pip install Pillow --break-system-packages
+
+      - uses: actions/checkout@v4
+        with:
+          path: mir
+
+      - uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: 95cca3f661f635b3cc85c04935fe8d96d8f432ef
+          path: upstream
+          submodules: recursive
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: true
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+          doNotCache: false
+
+      - name: Dependencias Android ARM64
+        working-directory: upstream
+        run: ./flutter/build_android_deps.sh arm64-v8a
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.75'
+          components: rustfmt
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream
+          prefix-key: mir-android-arm64-153
+
+      - name: Recuperar puente FFI para el mismo motor fijado
+        uses: actions/download-artifact@v4
+        with:
+          name: mir-v2-bridge-generado
+          run-id: 45073323311
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: upstream
+
+      - name: Integrar identidad MiR y crear iconos Android
+        shell: bash
+        run: |
+          python3 mir/native-v2/android/apply_mir_android.py --upstream upstream
+          python3 mir/native-v2/android/create_android_icons.py \
+            --source mir/legacy-v1.5/payload/assets/MiR_icono.png \
+            --android upstream/flutter/android/app/src/main/res
+
+      - name: Compilar motor Rust Android ARM64
+        working-directory: upstream
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cargo install cargo-ndk --version 3.1.2 --locked
+          ./flutter/ndk_arm64.sh
+          mkdir -p flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/liblibrustdesk.so \
+            flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+            flutter/android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Compilar APK de prueba
+        shell: bash
+        run: |
+          set -euo pipefail
+          pushd upstream/flutter
+          # La compilación anterior terminó por OutOfMemoryError (heap de 1 GB).
+          # Aumentar memoria y limitar concurrencia para el runner estándar.
+          sed -i 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx4096M -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8/' android/gradle.properties
+          printf '\\norg.gradle.workers.max=2\\norg.gradle.parallel=false\\nkotlin.compiler.execution.strategy=in-process\\n' >> android/gradle.properties
+          flutter pub get
+          # Solo para pruebas internas. Para publicación se utiliza una clave
+          # persistente protegida, no la firma debug del runner.
+          sed -i 's/signingConfigs.release/signingConfigs.debug/g' android/app/build.gradle
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          popd
+          mkdir -p dist
+          cp upstream/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            dist/MiR_Android_ARM64_PREVIEW_FIRMA_DEBUG.apk
+          sha256sum dist/*.apk > dist/SHA256.txt
+
+      - name: Publicar APK candidato y huella
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiR-Android-ARM64-Preview
+          path: dist/*
+          if-no-files-found: error
