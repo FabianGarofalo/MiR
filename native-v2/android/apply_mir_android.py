@@ -126,9 +126,9 @@ def main():
     patch_one(settings,
               "Text(translate('Keep RustDesk background service'))",
               "const Text('Mantener MiR activo en segundo plano')")
-    patch_one(settings,
-              "\\nconst url = 'https://rustdesk.com/';",
-              "\\nconst url = 'https://www.ecoetika.com/';")
+    patch_exact(settings,
+                "const url = 'https://rustdesk.com/';",
+                "const url = 'https://www.ecoetika.com/';", 2)
     patch_exact(settings,
                 "child: Text('rustdesk.com',",
                 "child: Text('ecoetika.com',", 2)
@@ -138,10 +138,6 @@ def main():
     patch_one(settings,
               "title: Text(translate('About RustDesk')),",
               "title: const Text('Acerca de MiR'),")
-    patch_one(settings,
-              "              const url = 'https://rustdesk.com/';",
-              "              const url = 'https://www.ecoetika.com/';")
-
     patch_one(settings,
               "        Text('Version: $version'),",
               """        Text('MiR para Android · Versión: $version'),
