@@ -159,6 +159,10 @@ jobs:
         run: |
           set -euo pipefail
           pushd upstream/flutter
+          # La compilación anterior terminó por OutOfMemoryError (heap de 1 GB).
+          # Aumentar memoria y limitar concurrencia para el runner estándar.
+          sed -i 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx4096M -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8/' android/gradle.properties
+          printf '\\norg.gradle.workers.max=2\\norg.gradle.parallel=false\\nkotlin.compiler.execution.strategy=in-process\\n' >> android/gradle.properties
           flutter pub get
           # Solo para pruebas internas. Para publicación se utiliza una clave
           # persistente protegida, no la firma debug del runner.
