@@ -81,6 +81,72 @@ def main():
     patch_one(gradle, 'applicationId "com.carriez.flutter_hbb"',
               'applicationId "com.ecoetika.mir"')
 
+    # Todas las pantallas Android, inclusive las sesiones, comparten MyTheme
+    # (también barras, diálogos, controles táctiles y herramientas). Reemplazar
+    # los acentos heredados del motor sin tocar su lógica de conexión.
+    common = flutter / "lib/common.dart"
+    for old, new in (
+        ("static const Color accent = Color(0xFF0071FF);",
+         "static const Color accent = Color(0xFF138268);"),
+        ("static const Color accent50 = Color(0x770071FF);",
+         "static const Color accent50 = Color(0x77138268);"),
+        ("static const Color accent80 = Color(0xAA0071FF);",
+         "static const Color accent80 = Color(0xAA138268);"),
+        ("static const Color idColor = Color(0xFF00B6F0);",
+         "static const Color idColor = Color(0xFF75E0C1);"),
+        ("static const Color button = Color(0xFF2C8CFF);",
+         "static const Color button = Color(0xFF138268);"),
+        ("primary: Colors.blue, secondary: accent, background: grayBg",
+         "primary: accent, secondary: accent, background: grayBg"),
+        ("primary: Colors.blue,\n      secondary: accent,",
+         "primary: accent,\n      secondary: accent,"),
+    ):
+        patch_one(common, old, new)
+
+    remote = flutter / "lib/mobile/pages/remote_page.dart"
+    patch_one(remote,
+              "      color: MyTheme.accent,\n      child: Row(",
+              "      color: const Color(0xFF132629),\n      child: Row(")
+    toolbar = flutter / "lib/common/widgets/toolbar.dart"
+    patch_one(toolbar,
+              "              foregroundColor: Colors.blue,",
+              "              foregroundColor: MyTheme.accent,")
+
+    # Textos de producto, URLs y opciones que todavía mostraban al proveedor
+    # original; conservar atribuciones de código abierto en Acerca de.
+    settings = flutter / "lib/mobile/pages/settings_page.dart"
+    patch_one(settings,
+              "Text(translate('Keep RustDesk background service'))",
+              "const Text('Mantener MiR activo en segundo plano')")
+    patch_one(settings,
+              "const url = 'https://rustdesk.com/';",
+              "const url = 'https://www.ecoetika.com/';")
+    patch_one(settings,
+              "child: Text('rustdesk.com',",
+              "child: Text('ecoetika.com',")
+    patch_one(settings,
+              "launchUrlString('https://rustdesk.com/privacy.html')",
+              "launchUrlString('https://www.ecoetika.com/')")
+    patch_one(settings,
+              "title: Text(translate('About RustDesk')),",
+              "title: const Text('Acerca de MiR'),")
+    patch_one(settings,
+              "              const url = 'https://rustdesk.com/';",
+              "              const url = 'https://www.ecoetika.com/';")
+    patch_one(settings,
+              "child: Text('rustdesk.com',",
+              "child: Text('ecoetika.com',")
+    patch_one(settings,
+              "        Text('Version: $version'),",
+              """        Text('MiR para Android · Versión: $version'),
+        const Text('Desarrollado por EcoEtika S.A.S.'),
+        const Text('Motor remoto de código abierto basado en RustDesk '
+                   '(licencia AGPL-3.0).'),""")
+    # Reglas de visualización son Android-only: Windows no se modifica.
+    assert "static const Color accent = Color(0xFF138268)" in common.read_text(encoding="utf-8")
+    assert "color: const Color(0xFF132629)" in remote.read_text(encoding="utf-8")
+    assert "Acerca de MiR" in settings.read_text(encoding="utf-8")
+
     # Archivos del launcher Android (base visual del usuario, no claves/servicios).
     # El icono se incorpora en un paso aparte, escalado a densidades Android.
     assert "connect(context, id)" in connection.read_text(encoding="utf-8")
